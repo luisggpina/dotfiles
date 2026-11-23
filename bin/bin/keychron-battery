@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Read a Keychron M3's battery level through hidraw (no kernel driver).
 
-  keychron-battery.py --list   show Keychron hidraw nodes and the report IDs
-                               their HID descriptors declare (reads only)
-  keychron-battery.py [-v]     ask for the battery level
+  keychron-battery --list     show Keychron hidraw nodes and the report IDs
+                              their HID descriptors declare (reads only)
+  keychron-battery [-v]       ask for the battery level
 
 Keychron Launcher's "1k" mouse protocol (interface on usage page 0x8c):
 send 20-byte feature report 0x51 with command 0x06 ("identity"), then read
@@ -23,9 +23,10 @@ KEYCHRON_VID = 0x3434
 REPORT_ID = 0x51
 REPORT_LEN = 20
 CMD_IDENTITY = 0x06
-ATTEMPTS = 5
+ROUNDS = 3          # send the request this many times at most
+ATTEMPTS = 16       # reads per round: ~1 s with the waits below
 RETRY_S = 0.05
-FIRST_WAIT_S = 0.2   # Launcher waits this long behind a receiver
+FIRST_WAIT_S = 0.2  # Launcher waits this long behind a receiver
 
 
 def _ioc(nr, size):
@@ -71,24 +72,41 @@ def keychron_nodes():
 
 
 def query(dev, verbose=False):
-    """Return the identity answer (without report ID), or None."""
+    """Return the identity answer (without report ID), or None.
+
+    Behind the Keychron Link the receiver can refuse a read (EPIPE) until the
+    mouse's answer has arrived, so refused reads are retried, not fatal.
+    """
+    def say(msg):
+        if verbose:
+            print(f"{dev}: {msg}", file=sys.stderr)
+
     fd = os.open(dev, os.O_RDWR)
     try:
-        req = bytearray(1 + REPORT_LEN)
-        req[0], req[1] = REPORT_ID, CMD_IDENTITY
-        fcntl.ioctl(fd, _ioc(0x06, len(req)), req)          # HIDIOCSFEATURE
-        time.sleep(FIRST_WAIT_S)
-        for attempt in range(ATTEMPTS):
-            if attempt:
-                time.sleep(RETRY_S)
-            buf = bytearray(1 + REPORT_LEN)
-            buf[0] = REPORT_ID
-            fcntl.ioctl(fd, _ioc(0x07, len(buf)), buf, True)  # HIDIOCGFEATURE
-            answer = buf[1:]
-            if verbose:
-                print(f"{dev}: {answer.hex(' ')}", file=sys.stderr)
-            if answer[0] == CMD_IDENTITY:
-                return answer
+        for _ in range(ROUNDS):
+            req = bytearray(1 + REPORT_LEN)
+            req[0], req[1] = REPORT_ID, CMD_IDENTITY
+            try:
+                fcntl.ioctl(fd, _ioc(0x06, len(req)), req)          # HIDIOCSFEATURE
+            except OSError as e:
+                say(f"send refused: {e.strerror}")
+                time.sleep(FIRST_WAIT_S)
+                continue
+            time.sleep(FIRST_WAIT_S)
+            for attempt in range(ATTEMPTS):
+                if attempt:
+                    time.sleep(RETRY_S)
+                buf = bytearray(1 + REPORT_LEN)
+                buf[0] = REPORT_ID
+                try:
+                    fcntl.ioctl(fd, _ioc(0x07, len(buf)), buf, True)  # HIDIOCGFEATURE
+                except OSError as e:
+                    say(f"read refused: {e.strerror}")
+                    continue
+                answer = buf[1:]
+                say(answer.hex(" "))
+                if answer[0] == CMD_IDENTITY:
+                    return answer
         return None
     finally:
         os.close(fd)
@@ -122,8 +140,8 @@ def main():
             print(f"{dev}: {e}", file=sys.stderr)
             continue
         if answer is None:
-            print(f"{dev}: no answer to 0x06 (mouse asleep? move it and retry)",
-                  file=sys.stderr)
+            print(f"{dev}: no answer to 0x06 (mouse asleep, out of range or "
+                  f"switched to Bluetooth? -v shows each try)", file=sys.stderr)
             continue
         level, state = answer[10], answer[11] & 0x03
         if level > 100:
