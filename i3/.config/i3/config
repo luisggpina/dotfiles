@@ -14,7 +14,8 @@ bindsym $mod+Return exec $term
 bindsym $mod+d     exec --no-startup-id rofi -show drun
 bindsym $mod+equal exec --no-startup-id rofi -show run
 bindsym $mod+Tab   exec --no-startup-id rofi -show window
-bindsym $mod+c exec --no-startup-id rofi -show calc -modi calc -no-show-match -no-sort -calc-command "echo -n '{result}' | xclip -selection clipboard"
+bindsym $mod+c exec --no-startup-id "rofi -show calc -modi calc -no-show-match -no-sort -theme-str 'window { location: north east; anchor: north east; width: 30em; }' -calc-command \\"echo -n '{result}' | xclip -selection clipboard\\""
+
 
 bindsym $mod+Shift+q kill
 
