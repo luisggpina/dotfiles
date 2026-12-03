@@ -62,6 +62,9 @@ PATH=$HOME/bin:$PATH
 
 export EDITOR=/usr/bin/vim
 
+# Detach zathura from the terminal and silence warnings
+zathura() { command zathura --fork "$@" >/dev/null 2>&1; }
+
 # VIM mode
 bindkey -v
 
